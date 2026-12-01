@@ -14,21 +14,40 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,20 +63,19 @@ import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -76,11 +94,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -88,6 +110,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rubik.solver.core.cv.OpenCvInitializer
 import com.rubik.solver.core.cv.RubikFaceDetector
+import com.rubik.solver.core.design.GlassIconButton
+import com.rubik.solver.core.design.LocalAppStrings
+import com.rubik.solver.core.design.glassBorder
+import com.rubik.solver.core.design.glassSurface
+import com.rubik.solver.core.design.isGlassTheme
 import com.rubik.solver.core.model.CubeColor
 import com.rubik.solver.core.model.CubeFace
 import com.rubik.solver.core.model.RubikCubeState
@@ -100,9 +127,11 @@ private const val OVERLAY_FRACTION = 0.64f
 fun ScannerScreen(
     viewModel: ScannerViewModel,
     onProceedToEditor: (RubikCubeState, Map<CubeFace, Set<Int>>) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
 
     var hasCameraPermission by remember {
@@ -131,11 +160,11 @@ fun ScannerScreen(
             onManualFallback = {
                 onProceedToEditor(uiState.toRubikCubeState(), uiState.lowConfidenceByFace)
             },
+            onOpenSettings = onOpenSettings,
             modifier = modifier
         )
         return
     }
-
     val lifecycleOwner = LocalLifecycleOwner.current
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val detector = remember { RubikFaceDetector() }
@@ -149,15 +178,18 @@ fun ScannerScreen(
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
+    var hudVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { hudVisible = true }
 
     if (showResetConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showResetConfirmDialog = false },
             title = {
-                Text("Đặt lại khối Rubik")
+                Text(strings.resetCubeTitle)
             },
             text = {
-                Text("Bạn có chắc muốn xóa tất cả ${uiState.scannedCount} mặt đã chụp và bắt đầu quét lại từ đầu không?")
+                Text(strings.resetCubeMessage(uiState.scannedCount))
             },
             confirmButton = {
                 TextButton(
@@ -166,12 +198,12 @@ fun ScannerScreen(
                         showResetConfirmDialog = false
                     }
                 ) {
-                    Text("Đặt lại", color = MaterialTheme.colorScheme.error)
+                    Text(strings.reset, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirmDialog = false }) {
-                    Text("Hủy")
+                    Text(strings.cancel)
                 }
             }
         )
@@ -257,268 +289,417 @@ fun ScannerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top HUD: Interactive 3D Guide Cube + Rotation Prompt + Face Chips
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Top HUD: progress + quick actions, then the guide panel and face chips
+        AnimatedVisibility(
+            visible = hudVisible,
+            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(tween(320)) + slideInVertically(tween(380)) { -it / 4 },
+            exit = fadeOut(tween(160))
         ) {
-            Surface(
-                color = Color(0xCC0B1120),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // 3D Guide Cube (starts all-black, rotates to guide, fills captured colors, animated rotation arrow)
-                    Rubik3DGuideCube(
-                        targetFace = uiState.currentFace,
-                        capturedFaces = uiState.capturedFaces,
-                        rotationDirection = uiState.guideRotationDirection,
-                        modifier = Modifier
-                            .size(96.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF0F172A))
+                    ScanProgressPill(
+                        scanned = uiState.scannedCount,
+                        total = CubeFace.entries.size
                     )
 
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassIconButton(
+                            icon = if (uiState.isTorchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                            contentDescription = strings.toggleFlashlight,
+                            onClick = viewModel::toggleTorch,
+                            active = uiState.isTorchEnabled,
+                            tint = Color.White
+                        )
+                        GlassIconButton(
+                            icon = Icons.Default.Settings,
+                            contentDescription = strings.settingsButtonDescription,
+                            onClick = onOpenSettings,
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                // Guide panel: animated 3D cube + localized instruction
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .cameraGlass(RoundedCornerShape(20.dp))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Rubik3DGuideCube(
+                            targetFace = uiState.currentFace,
+                            capturedFaces = uiState.capturedFaces,
+                            rotationDirection = uiState.guideRotationDirection,
+                            modifier = Modifier
+                                .size(88.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0F172A))
+                        )
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "${uiState.currentFace.displayNameVi} (${uiState.scannedCount}/6)",
+                                text = strings.faceCounter(
+                                    strings.faceName(uiState.currentFace),
+                                    uiState.scannedCount
+                                ),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
 
-                            if (uiState.scannedCount > 0) {
-                                TextButton(
-                                    onClick = { showResetConfirmDialog = true },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            AnimatedContent(
+                                targetState = uiState.instruction.toDisplayText(strings),
+                                transitionSpec = {
+                                    (fadeIn(tween(240)) + slideInVertically(tween(260)) { it / 3 }) togetherWith
+                                        (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 })
+                                },
+                                label = "scanInstruction"
+                            ) { text ->
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF7DD3FC),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            AnimatedContent(
+                                targetState = strings.faceOrientationHint(uiState.currentFace),
+                                transitionSpec = {
+                                    fadeIn(tween(220)) togetherWith fadeOut(tween(120))
+                                },
+                                label = "orientationHint"
+                            ) { hint ->
+                                Surface(
+                                    color = Color(0x26FDE047),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, Color(0x66FDE047))
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.RestartAlt,
-                                        contentDescription = null,
-                                        tint = Color(0xFFF87171),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(2.dp))
                                     Text(
-                                        text = "Đặt lại",
-                                        color = Color(0xFFF87171),
+                                        text = "🧭 $hint",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold
+                                        color = Color(0xFFFDE047),
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                                     )
                                 }
                             }
                         }
+                    }
+                }
 
-                        Text(
-                            text = uiState.rotationInstructionVi,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFF38BDF8),
-                            fontWeight = FontWeight.SemiBold
+                // 6-Face step selector (any face can be scanned in any order)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CubeFace.SCAN_ORDER.forEach { face ->
+                        FaceStatusChip(
+                            face = face,
+                            isScanned = face in uiState.capturedFaces,
+                            isSelected = face == uiState.currentFace,
+                            onClick = { viewModel.selectFace(face) }
                         )
+                    }
+                }
 
-                        Surface(
-                            color = Color(0x26FDE047),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, Color(0x66FDE047))
+                // Adaptive CV warnings for low light / specular glare
+                AnimatedVisibility(
+                    visible = uiState.isLowLight || uiState.hasGlareRisk,
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(160)) + shrinkVertically(tween(160))
+                ) {
+                    Surface(
+                        color = Color(0xFFF59E0B).copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "🧭 ${uiState.currentFace.orientationHintVi}",
+                                text = if (uiState.hasGlareRisk) strings.glareWarning else strings.lowLightWarning,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFDE047),
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                color = Color.Black,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-                    }
-
-                    IconButton(
-                        onClick = viewModel::toggleTorch,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isTorchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                            contentDescription = "Bật/tắt đèn flash",
-                            tint = if (uiState.isTorchEnabled) Color(0xFFFACC15) else Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            // 6-Face Step Selector Strip (any face can be scanned in any order)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CubeFace.SCAN_ORDER.forEach { face ->
-                    val scanned = face in uiState.capturedFaces
-                    val selected = face == uiState.currentFace
-                    FaceStatusChip(
-                        face = face,
-                        isScanned = scanned,
-                        isSelected = selected,
-                        onClick = { viewModel.selectFace(face) }
-                    )
-                }
-            }
-
-            // Adaptive CV warnings for low light / specular glare
-            if (uiState.isLowLight || uiState.hasGlareRisk) {
-                Surface(
-                    color = Color(0xFFF59E0B).copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = when {
-                                uiState.hasGlareRisk -> "Phát hiện phản quang mạnh — nghiêng nhẹ khối Rubik để tránh chói."
-                                else -> "Ánh sáng yếu — hãy bật đèn Flash hoặc kiểm tra lại màu sau khi chụp."
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.Black,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
             }
         }
 
-        // Bottom Capture & Navigation Bar
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Bottom capture & navigation bar
+        AnimatedVisibility(
+            visible = hudVisible,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(320)) + slideInVertically(tween(380)) { it / 3 },
+            exit = fadeOut(tween(160))
         ) {
-            uiState.errorMessage?.let { msg ->
-                Text(
-                    text = msg,
-                    color = Color(0xFFF87171),
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            val bottomShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .cameraGlass(bottomShape)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
-                    onClick = { showResetConfirmDialog = true },
-                    enabled = uiState.scannedCount > 0,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = Color(0xFFF87171),
-                        disabledContentColor = Color.White.copy(alpha = 0.25f)
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (uiState.scannedCount > 0) Color(0xFFF87171).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.15f)
-                    ),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                AnimatedVisibility(
+                    visible = uiState.captureErrorDetail != null,
+                    enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
                 ) {
-                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Đặt lại", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = uiState.captureErrorDetail?.let { strings.captureFailed(it) }.orEmpty(),
+                        color = Color(0xFFF87171),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
                 }
 
-                FilledTonalButton(
-                    onClick = { viewModel.clearFace(uiState.currentFace) },
-                    enabled = uiState.currentFace in uiState.capturedFaces,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Chụp lại", style = MaterialTheme.typography.labelMedium)
-                }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        GlassIconButton(
+                            icon = Icons.Default.RestartAlt,
+                            contentDescription = strings.reset,
+                            onClick = { showResetConfirmDialog = true },
+                            enabled = uiState.scannedCount > 0,
+                            tint = Color(0xFFF87171),
+                            activeTint = Color(0xFFF87171)
+                        )
+                        GlassIconButton(
+                            icon = Icons.Default.Refresh,
+                            contentDescription = strings.retakeFace,
+                            onClick = { viewModel.clearFace(uiState.currentFace) },
+                            enabled = uiState.currentFace in uiState.capturedFaces,
+                            tint = Color.White
+                        )
+                    }
 
-                FloatingActionButton(
-                    onClick = {
-                        val capture = imageCapture ?: return@FloatingActionButton
-                        capture.takePicture(
-                            ContextCompat.getMainExecutor(context),
-                            object : ImageCapture.OnImageCapturedCallback() {
-                                override fun onCaptureSuccess(image: ImageProxy) {
-                                    try {
-                                        val bmp = image.toBitmap()
-                                        viewModel.captureFromBitmap(
-                                            bitmap = bmp,
-                                            rotationDegrees = image.imageInfo.rotationDegrees,
-                                            overlayFraction = OVERLAY_FRACTION,
-                                            viewWidth = previewView.width,
-                                            viewHeight = previewView.height
-                                        )
-                                    } finally {
-                                        image.close()
+                    CaptureButton(
+                        isCapturing = uiState.isCapturing,
+                        onClick = {
+                            val capture = imageCapture ?: return@CaptureButton
+                            capture.takePicture(
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageCapturedCallback() {
+                                    override fun onCaptureSuccess(image: ImageProxy) {
+                                        try {
+                                            val bmp = image.toBitmap()
+                                            viewModel.captureFromBitmap(
+                                                bitmap = bmp,
+                                                rotationDegrees = image.imageInfo.rotationDegrees,
+                                                overlayFraction = OVERLAY_FRACTION,
+                                                viewWidth = previewView.width,
+                                                viewHeight = previewView.height
+                                            )
+                                        } finally {
+                                            image.close()
+                                        }
+                                    }
+
+                                    override fun onError(exception: ImageCaptureException) {
+                                        Log.e("ScannerScreen", "Capture failed", exception)
                                     }
                                 }
+                            )
+                        }
+                    )
 
-                                override fun onError(exception: ImageCaptureException) {
-                                    Log.e("ScannerScreen", "Capture failed", exception)
-                                }
-                            }
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        val editContainerColor by animateColorAsState(
+                            targetValue = if (uiState.allFacesScanned) {
+                                Color(0xFF16A34A)
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            },
+                            animationSpec = tween(300),
+                            label = "editButtonColor"
                         )
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary
-                ) {
-                    if (uiState.isCapturing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(24.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(Icons.Default.CameraAlt, contentDescription = "Chụp mặt Rubik")
+                        Button(
+                            onClick = {
+                                onProceedToEditor(uiState.toRubikCubeState(), uiState.lowConfidenceByFace)
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = editContainerColor,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(strings.editFaces(uiState.scannedCount), style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
+            }
+        }
+    }
+}
 
-                Button(
-                    onClick = {
-                        onProceedToEditor(uiState.toRubikCubeState(), uiState.lowConfidenceByFace)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (uiState.allFacesScanned) Color(0xFF16A34A) else MaterialTheme.colorScheme.secondary
-                    ),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Sửa (${uiState.scannedCount}/6)", style = MaterialTheme.typography.labelMedium)
+/**
+ * Dark glass panel that works on top of the camera preview in both themes.
+ */
+@Composable
+private fun Modifier.cameraGlass(shape: Shape): Modifier =
+    if (isGlassTheme()) {
+        glassSurface(shape = shape, tint = Color(0x590B1120))
+    } else {
+        background(Color(0xCC0B1120), shape).border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+    }
+
+@Composable
+private fun ScanProgressPill(scanned: Int, total: Int) {
+    val strings = LocalAppStrings.current
+    val progress by animateFloatAsState(
+        targetValue = if (total == 0) 0f else scanned.toFloat() / total,
+        animationSpec = tween(520),
+        label = "scanProgress"
+    )
+    val ringColor = if (scanned >= total) Color(0xFF22C55E) else Color(0xFF38BDF8)
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color.Black.copy(alpha = 0.38f))
+            .glassBorder(RoundedCornerShape(50), alpha = 0.24f)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Canvas(modifier = Modifier.size(20.dp)) {
+            val stroke = 2.5.dp.toPx()
+            drawCircle(
+                color = Color.White.copy(alpha = 0.16f),
+                style = Stroke(width = stroke)
+            )
+            drawArc(
+                color = ringColor,
+                startAngle = -90f,
+                sweepAngle = 360f * progress.coerceIn(0f, 1f),
+                useCenter = false,
+                style = Stroke(width = stroke, cap = StrokeCap.Round)
+            )
+        }
+        Text(
+            text = strings.scanProgress(scanned, total),
+            color = Color.White,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun CaptureButton(
+    isCapturing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.55f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "captureScale"
+    )
+
+    Box(
+        modifier = modifier
+            .size(78.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+        )
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+                .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = ripple(bounded = true, color = Color.White),
+                    onClick = onClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(
+                targetState = isCapturing,
+                transitionSpec = {
+                    fadeIn(tween(180)) togetherWith fadeOut(tween(180))
+                },
+                label = "captureState"
+            ) { capturing ->
+                if (capturing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(26.dp),
+                        color = Color.White,
+                        strokeWidth = 2.5.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = strings.captureRubikFace,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
             }
         }
@@ -532,26 +713,51 @@ private fun FaceStatusChip(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val bgColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        isScanned -> Color(0xFF16A34A).copy(alpha = 0.85f)
-        else -> Color.White.copy(alpha = 0.18f)
-    }
+    val background by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.primary
+            isScanned -> Color(0xFF16A34A).copy(alpha = 0.85f)
+            else -> Color.White.copy(alpha = 0.16f)
+        },
+        animationSpec = tween(280),
+        label = "chipBackground"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.28f),
+        animationSpec = tween(280),
+        label = "chipBorder"
+    )
+    val borderWidth by animateFloatAsState(
+        targetValue = if (isSelected) 2f else 1f,
+        animationSpec = tween(220),
+        label = "chipBorderWidth"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+        label = "chipScale"
+    )
+    val shape = RoundedCornerShape(20.dp)
+
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(bgColor)
-            .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.3f),
-                shape = RoundedCornerShape(20.dp)
-            )
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(background)
+            .border(borderWidth.dp, borderColor, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        if (isScanned) {
+        AnimatedVisibility(
+            visible = isScanned,
+            enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.4f),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.4f)
+        ) {
             Icon(
                 imageVector = Icons.Default.Check,
                 contentDescription = null,
@@ -648,43 +854,78 @@ private fun RubikOverlayGrid(
 private fun CameraPermissionGate(
     onRequestPermission: () -> Unit,
     onManualFallback: () -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
+    val strings = LocalAppStrings.current
+    var contentVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { contentVisible = true }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = Icons.Default.CameraAlt,
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.primary
+        GlassIconButton(
+            icon = Icons.Default.Settings,
+            contentDescription = strings.settingsButtonDescription,
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(12.dp)
         )
-        Spacer(Modifier.height(16.dp))
-        Text(
-            text = "Cần quyền Camera để quét 6 mặt Rubik",
-            style = MaterialTheme.typography.titleLarge,
-            textAlign = TextAlign.Center,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Bạn cũng có thể nhập trực tiếp bảng màu 2D nếu thiết bị không có camera.",
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onRequestPermission, modifier = Modifier.fillMaxWidth()) {
-            Text("Cấp quyền Camera")
-        }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = onManualFallback, modifier = Modifier.fillMaxWidth()) {
-            Text("Chuyển sang Nhập màu Thủ công")
+
+        AnimatedVisibility(
+            visible = contentVisible,
+            modifier = Modifier.align(Alignment.Center),
+            enter = fadeIn(tween(320)) + scaleIn(initialScale = 0.94f, animationSpec = tween(320)),
+            exit = fadeOut(tween(160))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(48.dp),
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = strings.cameraPermissionTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = strings.cameraPermissionDescription,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(28.dp))
+                Button(onClick = onRequestPermission, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings.grantCameraPermission, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(onClick = onManualFallback, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings.switchToManualEntry)
+                }
+            }
         }
     }
 }

@@ -1,5 +1,14 @@
 package com.rubik.solver.feature.solver3d
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +62,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rubik.solver.core.design.LocalAppStrings
+import com.rubik.solver.core.design.glassSurface
+import com.rubik.solver.core.design.isGlassTheme
+import com.rubik.solver.core.design.moveDescription
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,19 +76,25 @@ fun Solver3DScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val glass = isGlassTheme()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface
+                ),
                 title = {
                     Column {
-                        Text("Mô phỏng Lời giải 3D")
+                        Text(strings.solver3dTitle)
                         Text(
                             text = if (uiState.totalSteps == 0) {
-                                "Khối Rubik đã ở trạng thái giải!"
+                                strings.alreadySolved
                             } else {
-                                "Tổng ${uiState.totalSteps} bước • Kociemba (${uiState.solveDurationMs} ms)"
+                                strings.solutionSummary(uiState.totalSteps, uiState.solveDurationMs)
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -83,7 +103,7 @@ fun Solver3DScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back)
                     }
                 },
                 actions = {
@@ -129,7 +149,7 @@ fun Solver3DScreen(
 
                 // Gesture hint
                 Text(
-                    text = "Kéo để xoay góc nhìn • Chụm để phóng to/thu nhỏ",
+                    text = strings.gestureHint,
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.65f),
                     modifier = Modifier
@@ -156,65 +176,83 @@ private fun StepInstructionBanner(
     uiState: Solver3DUiState,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val activeMove = uiState.currentMove
     val isSolvedBanner = uiState.isAtEnd && (uiState.totalSteps == 0 || uiState.currentStepIndex == uiState.totalSteps)
+    val bannerKey = when {
+        isSolvedBanner && uiState.currentStepIndex == uiState.totalSteps -> "completed"
+        activeMove != null -> "move-${activeMove.notation}-${uiState.highlightedStepNumber ?: uiState.currentStepIndex}"
+        else -> "next-${uiState.nextMoveToExecute?.notation ?: "none"}"
+    }
 
     Surface(
-        modifier = modifier,
+        modifier = modifier.animateContentSize(),
         color = Color.Black.copy(alpha = 0.65f),
         shape = RoundedCornerShape(14.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        AnimatedContent(
+            targetState = bannerKey,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 2 }) togetherWith
+                    (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 2 })
+            },
+            label = "stepBanner"
         ) {
-            if (isSolvedBanner && uiState.currentStepIndex == uiState.totalSteps) {
-                Icon(
-                    imageVector = Icons.Default.CheckCircle,
-                    contentDescription = null,
-                    tint = Color(0xFF22C55E)
-                )
-                Text(
-                    text = "Hoàn thành! Khối Rubik đã được giải.",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            } else if (activeMove != null) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
-                ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (isSolvedBanner && uiState.currentStepIndex == uiState.totalSteps) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = Color(0xFF22C55E)
+                    )
                     Text(
-                        text = activeMove.notation,
+                        text = strings.solutionCompleted,
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
-                }
-                Column {
+                } else if (activeMove != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = activeMove.notation,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = strings.stepProgress(
+                                uiState.highlightedStepNumber ?: uiState.currentStepIndex.coerceAtLeast(1),
+                                uiState.totalSteps
+                            ),
+                            color = Color.White.copy(alpha = 0.75f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Text(
+                            text = strings.moveDescription(activeMove),
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
                     Text(
-                        text = "Bước ${uiState.highlightedStepNumber ?: uiState.currentStepIndex.coerceAtLeast(1)} / ${uiState.totalSteps}",
-                        color = Color.White.copy(alpha = 0.75f),
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Text(
-                        text = activeMove.descriptionVi,
+                        text = strings.nextMoveHint(uiState.nextMoveToExecute?.notation ?: "—"),
                         color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.bodyMedium
                     )
                 }
-            } else {
-                Text(
-                    text = "Bước tiếp theo: ${uiState.nextMoveToExecute?.notation ?: "—"} • Nhấn Play để bắt đầu",
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyMedium
-                )
             }
         }
     }
@@ -229,11 +267,28 @@ private fun PlayerControllerPanel(
     onPlayPause: () -> Unit,
     onNext: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
+    val glass = isGlassTheme()
+    val panelShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+
     Card(
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = panelShape,
+        colors = CardDefaults.cardColors(
+            containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface
+        ),
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (glass) {
+                    Modifier.glassSurface(
+                        shape = panelShape,
+                        tint = MaterialTheme.colorScheme.surface
+                    )
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Column(
             modifier = Modifier
@@ -270,19 +325,32 @@ private fun PlayerControllerPanel(
                         val isCurrent = stepNumber == activeStep
                         val isDone = stepNumber <= uiState.currentStepIndex && !isCurrent
 
+                        val chipBackground by animateColorAsState(
+                            targetValue = when {
+                                isCurrent -> MaterialTheme.colorScheme.primary
+                                isDone -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            animationSpec = tween(260),
+                            label = "moveChipBackground"
+                        )
+                        val chipBorderColor by animateColorAsState(
+                            targetValue = if (isCurrent) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                Color.Transparent
+                            },
+                            animationSpec = tween(260),
+                            label = "moveChipBorder"
+                        )
+
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    when {
-                                        isCurrent -> MaterialTheme.colorScheme.primary
-                                        isDone -> MaterialTheme.colorScheme.primaryContainer
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
-                                    }
-                                )
+                                .background(chipBackground)
                                 .border(
                                     width = if (isCurrent) 1.5.dp else 0.dp,
-                                    color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else Color.Transparent,
+                                    color = chipBorderColor,
                                     shape = RoundedCornerShape(10.dp)
                                 )
                                 .clickable { onSeek(stepNumber) }
@@ -310,7 +378,7 @@ private fun PlayerControllerPanel(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Tiến trình",
+                        text = strings.progressLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -339,14 +407,14 @@ private fun PlayerControllerPanel(
                     onClick = onReset,
                     enabled = !uiState.isAtStart
                 ) {
-                    Icon(Icons.Default.Replay, contentDescription = "Đặt lại từ đầu")
+                    Icon(Icons.Default.Replay, contentDescription = strings.resetFromStart)
                 }
 
                 FilledIconButton(
                     onClick = onPrevious,
                     enabled = uiState.currentStepIndex > 0 || uiState.activeAnimation != null
                 ) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Bước trước")
+                    Icon(Icons.Default.SkipPrevious, contentDescription = strings.previousStep)
                 }
 
                 FloatingActionButton(
@@ -355,7 +423,7 @@ private fun PlayerControllerPanel(
                 ) {
                     Icon(
                         imageVector = if (uiState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (uiState.isPlaying) "Tạm dừng" else "Phát tự động"
+                        contentDescription = if (uiState.isPlaying) strings.pausePlayback else strings.playPlayback
                     )
                 }
 
@@ -363,7 +431,7 @@ private fun PlayerControllerPanel(
                     onClick = onNext,
                     enabled = !uiState.isAtEnd
                 ) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Bước tiếp theo")
+                    Icon(Icons.Default.SkipNext, contentDescription = strings.nextStep)
                 }
 
                 Spacer(Modifier.width(4.dp))

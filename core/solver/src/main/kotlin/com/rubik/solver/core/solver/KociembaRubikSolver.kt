@@ -3,6 +3,9 @@ package com.rubik.solver.core.solver
 import com.rubik.solver.core.model.CubeValidator
 import com.rubik.solver.core.model.Move
 import com.rubik.solver.core.model.RubikCubeState
+import com.rubik.solver.core.model.SolvabilityIssue
+import com.rubik.solver.core.model.ValidationIssue
+import com.rubik.solver.core.model.ValidationIssueType
 import cs.min2phase.Search
 import cs.min2phase.Tools
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,19 +28,19 @@ class KociembaRubikSolver(
         }
     }
 
-    override fun verify(faceletString: String): String? {
+    override fun verify(faceletString: String): SolvabilityIssue? {
         if (faceletString.length != RubikCubeState.TOTAL_STICKERS) {
-            return "Chuỗi trạng thái phải đủ 54 ký tự."
+            return SolvabilityIssue.INVALID_LENGTH
         }
-        return when (val code = Tools.verify(faceletString)) {
+        return when (Tools.verify(faceletString)) {
             0 -> null
-            -1 -> "Số lượng màu trên mỗi mặt không đồng đều (cần đúng 9 ô mỗi màu)."
-            -2 -> "Thiếu hoặc sai định dạng cạnh (không đủ 12 cạnh hợp lệ)."
-            -3 -> "Lỗi lật cạnh (edge parity): Có cạnh bị lật ngược không thể giải được."
-            -4 -> "Thiếu hoặc sai định dạng góc (không đủ 8 góc hợp lệ)."
-            -5 -> "Lỗi xoay góc (corner twist): Có góc bị xoay sai chiều."
-            -6 -> "Lỗi hoán vị chẵn/lẻ (permutation parity): Hai viên bị đổi chỗ vật lý."
-            else -> "Trạng thái Rubik không hợp lệ về mặt vật lý (mã lỗi $code)."
+            -1 -> SolvabilityIssue.COLOR_COUNT_MISMATCH
+            -2 -> SolvabilityIssue.INVALID_EDGES
+            -3 -> SolvabilityIssue.EDGE_FLIP_PARITY
+            -4 -> SolvabilityIssue.INVALID_CORNERS
+            -5 -> SolvabilityIssue.CORNER_TWIST_PARITY
+            -6 -> SolvabilityIssue.PERMUTATION_PARITY
+            else -> SolvabilityIssue.UNKNOWN
         }
     }
 
@@ -47,9 +50,11 @@ class KociembaRubikSolver(
     ): SolveResult {
         val validation = CubeValidator.validate(state, solvabilityVerifier = this)
         if (!validation.isValid || validation.faceletString == null) {
-            val message = validation.issues.firstOrNull()?.messageVi
-                ?: "Trạng thái khối Rubik chưa hợp lệ."
-            return SolveResult.Failure(message)
+            val issue = validation.issues.firstOrNull()
+            return SolveResult.Failure(
+                messageVi = issue?.messageVi ?: "Trạng thái khối Rubik chưa hợp lệ.",
+                validationIssue = issue
+            )
         }
         return solveFacelets(validation.faceletString!!, maxSearchTimeMs)
     }
@@ -60,7 +65,14 @@ class KociembaRubikSolver(
     ): SolveResult = withContext(dispatcher) {
         val verifyError = verify(faceletString)
         if (verifyError != null) {
-            return@withContext SolveResult.Failure(verifyError)
+            return@withContext SolveResult.Failure(
+                messageVi = "Trạng thái Rubik không hợp lệ về mặt vật lý.",
+                validationIssue = ValidationIssue(
+                    type = ValidationIssueType.UNSOLVABLE_CUBE_PARITY,
+                    messageVi = "Trạng thái Rubik không hợp lệ về mặt vật lý.",
+                    solvabilityIssue = verifyError
+                )
+            )
         }
 
         if (isFaceletAlreadySolved(faceletString)) {
@@ -85,7 +97,7 @@ class KociembaRubikSolver(
         }
 
         if (raw.startsWith("Error")) {
-            return@withContext SolveResult.Failure(mapSolverError(raw))
+            return@withContext failureFor(raw)
         }
 
         var bestMoves = Move.parseSequence(raw)
@@ -134,15 +146,19 @@ class KociembaRubikSolver(
         return true
     }
 
-    private fun mapSolverError(rawError: String): String = when {
-        rawError.contains("Error 1") -> "Không đủ đúng 9 ô cho mỗi màu."
-        rawError.contains("Error 2") -> "Không tìm thấy đủ 12 cạnh hợp lệ."
-        rawError.contains("Error 3") -> "Lỗi định hướng cạnh (edge flip parity)."
-        rawError.contains("Error 4") -> "Không tìm thấy đủ 8 góc hợp lệ."
-        rawError.contains("Error 5") -> "Lỗi xoay góc (corner twist parity)."
-        rawError.contains("Error 6") -> "Lỗi hoán vị chẵn/lẻ (parity error)."
-        rawError.contains("Error 7") -> "Quá giới hạn độ sâu tìm kiếm."
-        rawError.contains("Error 8") -> "Hết thời gian tìm lời giải, vui lòng thử lại."
-        else -> "Không thể giải khối Rubik ($rawError)."
+    private fun failureFor(rawError: String): SolveResult.Failure = when {
+        rawError.contains("Error 7") -> SolveResult.Failure(
+            messageVi = "Quá giới hạn độ sâu tìm kiếm.",
+            solverError = SolverError.SEARCH_DEPTH_LIMIT
+        )
+        rawError.contains("Error 8") -> SolveResult.Failure(
+            messageVi = "Hết thời gian tìm lời giải, vui lòng thử lại.",
+            solverError = SolverError.SEARCH_TIMEOUT
+        )
+        else -> SolveResult.Failure(
+            messageVi = "Không thể giải khối Rubik ($rawError).",
+            solverError = SolverError.UNKNOWN,
+            errorDetail = rawError
+        )
     }
 }

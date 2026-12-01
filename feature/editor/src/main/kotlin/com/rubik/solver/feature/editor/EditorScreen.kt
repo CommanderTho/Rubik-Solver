@@ -1,8 +1,25 @@
 package com.rubik.solver.feature.editor
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +29,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,20 +59,31 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rubik.solver.core.design.AppStrings
+import com.rubik.solver.core.design.LocalAppStrings
+import com.rubik.solver.core.design.glassBorder
+import com.rubik.solver.core.design.glassSurface
+import com.rubik.solver.core.design.isGlassTheme
+import com.rubik.solver.core.design.validationIssueMessage
 import com.rubik.solver.core.model.CubeColor
 import com.rubik.solver.core.model.CubeFace
 import com.rubik.solver.core.model.RubikCubeState
 import com.rubik.solver.core.solver.SolveResult
+import com.rubik.solver.core.solver.SolverError
+
+private enum class SolveButtonState { SOLVING, READY, INCOMPLETE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,38 +94,60 @@ fun EditorScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val strings = LocalAppStrings.current
+    val glass = isGlassTheme()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Kiểm tra & Sửa màu 2D") },
+                title = { Text(strings.editorTitle) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.surface
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBackToScanner) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại quét")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backToScanner)
                     }
                 },
                 actions = {
                     IconButton(onClick = viewModel::loadSampleScramble) {
-                        Icon(Icons.Default.Shuffle, contentDescription = "Tạo trạng thái mẫu")
+                        Icon(Icons.Default.Shuffle, contentDescription = strings.loadSampleScramble)
                     }
                     IconButton(onClick = viewModel::clearAll) {
-                        Icon(Icons.Default.DeleteSweep, contentDescription = "Xóa tất cả")
+                        Icon(Icons.Default.DeleteSweep, contentDescription = strings.clearAll)
                     }
                 }
             )
         },
         bottomBar = {
+            val bottomShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(16.dp),
+                    .then(
+                        if (glass) {
+                            Modifier.glassSurface(
+                                shape = bottomShape,
+                                tint = MaterialTheme.colorScheme.surface
+                            )
+                        } else {
+                            Modifier.background(MaterialTheme.colorScheme.surface)
+                        }
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                uiState.solveError?.let { err ->
+                AnimatedVisibility(
+                    visible = uiState.solveFailure != null,
+                    enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(140))
+                ) {
+                    val failure = uiState.solveFailure
                     Text(
-                        text = err,
+                        text = failure?.let { strings.solveFailureText(it) }.orEmpty(),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -119,17 +170,17 @@ fun EditorScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Thời gian tìm kiếm: ${uiState.searchTimeSeconds}s",
+                            text = strings.searchTimeLabel(uiState.searchTimeSeconds),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Text(
                         text = when (uiState.searchTimeSeconds) {
-                            1 -> "Nhanh (≤21 bước)"
-                            in 2..3 -> "Chuẩn (≤20 bước)"
-                            in 4..6 -> "Tối ưu (≤19 bước)"
-                            else -> "Ngắn nhất có thể"
+                            1 -> strings.searchSpeedFast
+                            in 2..3 -> strings.searchSpeedBalanced
+                            in 4..6 -> strings.searchSpeedOptimal
+                            else -> strings.searchSpeedShortest
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -168,25 +219,50 @@ fun EditorScreen(
                         .fillMaxWidth()
                         .height(52.dp)
                 ) {
-                    if (uiState.isSolving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Đang tìm lời giải Kociemba...")
-                    } else {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (uiState.validationResult.isValid) {
-                                "Giải Rubik & Xem 3D"
-                            } else {
-                                "Chưa hợp lệ (${uiState.validationResult.filledCount}/54 ô)"
-                            },
-                            fontWeight = FontWeight.Bold
-                        )
+                    val buttonState = when {
+                        uiState.isSolving -> SolveButtonState.SOLVING
+                        uiState.validationResult.isValid -> SolveButtonState.READY
+                        else -> SolveButtonState.INCOMPLETE
+                    }
+                    AnimatedContent(
+                        targetState = buttonState,
+                        transitionSpec = {
+                            (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f)) togetherWith
+                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.96f))
+                        },
+                        label = "solveButtonContent"
+                    ) { state ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            when (state) {
+                                SolveButtonState.SOLVING -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.solvingKociemba)
+                                }
+
+                                SolveButtonState.READY -> {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.solveAndView3d,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+
+                                SolveButtonState.INCOMPLETE -> {
+                                    Text(
+                                        text = strings.invalidStickerCount(
+                                            uiState.validationResult.filledCount
+                                        ),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -204,7 +280,7 @@ fun EditorScreen(
 
             // 2D Unfolded Cube Net (T/Cross layout)
             Text(
-                text = "Sơ đồ 6 mặt (Chạm vào một mặt để phóng to & sửa)",
+                text = strings.cubeNetTitle,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -222,14 +298,14 @@ fun EditorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Chỉnh sửa: ${uiState.selectedFace.displayNameVi}",
+                    text = strings.editingFace(strings.faceName(uiState.selectedFace)),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 OutlinedButton(onClick = viewModel::resetSolved) {
                     Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Mặc định đã giải", style = MaterialTheme.typography.labelMedium)
+                    Text(strings.resetToSolved, style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -245,7 +321,7 @@ fun EditorScreen(
 
             // 6-Color Palette with real-time x/9 counters
             Text(
-                text = "Bảng màu mẫu (Chọn màu rồi chạm vào ô cần sửa)",
+                text = strings.colorPaletteTitle,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -259,41 +335,74 @@ fun EditorScreen(
     }
 }
 
+private fun AppStrings.solveFailureText(failure: SolveResult.Failure): String {
+    failure.validationIssue?.let { return validationIssueMessage(it) }
+    return when (failure.solverError) {
+        SolverError.SEARCH_DEPTH_LIMIT -> solverDepthLimit
+        SolverError.SEARCH_TIMEOUT -> solverTimeout
+        SolverError.UNKNOWN -> solverUnknown(failure.errorDetail ?: "unknown")
+        null -> failure.messageVi
+    }
+}
+
 @Composable
 private fun ValidationBanner(uiState: EditorUiState) {
+    val strings = LocalAppStrings.current
     val validation = uiState.validationResult
-    val containerColor = if (validation.isValid) {
-        Color(0xFF16A34A).copy(alpha = 0.14f)
-    } else {
-        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
-    }
-    val contentColor = if (validation.isValid) {
-        Color(0xFF15803D)
-    } else {
-        MaterialTheme.colorScheme.onErrorContainer
-    }
+    val isValid = validation.isValid
+
+    val containerColor by animateColorAsState(
+        targetValue = if (isValid) {
+            Color(0xFF16A34A).copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        },
+        animationSpec = tween(320),
+        label = "validationContainer"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isValid) {
+            if (isSystemInDarkTheme()) Color(0xFF4ADE80) else Color(0xFF15803D)
+        } else {
+            MaterialTheme.colorScheme.onErrorContainer
+        },
+        animationSpec = tween(320),
+        label = "validationContent"
+    )
 
     Card(
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassBorder(RoundedCornerShape(14.dp))
+            .animateContentSize()
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = if (validation.isValid) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
-                contentDescription = null,
-                tint = contentColor
-            )
+            AnimatedContent(
+                targetState = isValid,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.6f)) togetherWith
+                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.6f))
+                },
+                label = "validationIcon"
+            ) { valid ->
+                Icon(
+                    imageVector = if (valid) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = contentColor
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = if (validation.isValid) {
-                        "Trạng thái hợp lệ (54/54 ô, mỗi màu đúng 9 ô & đủ điều kiện giải)."
+                    text = if (isValid) {
+                        strings.validStateBanner
                     } else {
-                        "Chưa thể giải — vui lòng kiểm tra lại:"
+                        strings.invalidStateBanner
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -301,7 +410,7 @@ private fun ValidationBanner(uiState: EditorUiState) {
                 )
                 validation.issues.forEach { issue ->
                     Text(
-                        text = "• ${issue.messageVi}",
+                        text = "• ${strings.validationIssueMessage(issue)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = contentColor
                     )
@@ -387,17 +496,35 @@ private fun MiniFaceCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        hasWarning -> Color(0xFFF59E0B)
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.primary
+            hasWarning -> Color(0xFFF59E0B)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        animationSpec = tween(240),
+        label = "miniFaceBorder"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.5.dp else 1.dp,
+        animationSpec = tween(200),
+        label = "miniFaceBorderWidth"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1.03f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
+        label = "miniFaceScale"
+    )
     Column(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .aspectRatio(1f)
             .clip(RoundedCornerShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(if (isSelected) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(8.dp))
+            .border(borderWidth, borderColor, RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
             .padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -411,7 +538,11 @@ private fun MiniFaceCell(
             ) {
                 for (col in 0..2) {
                     val idx = row * 3 + col
-                    val color = stickers[idx]?.let { Color(it.argb) } ?: Color(0xFF475569)
+                    val color by animateColorAsState(
+                        targetValue = stickers[idx]?.let { Color(it.argb) } ?: Color(0xFF475569),
+                        animationSpec = tween(240),
+                        label = "miniSticker$idx"
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -443,11 +574,13 @@ private fun ZoomedFaceGrid(
     onTapSticker: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     Column(
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1E293B))
+            .background(if (isGlassTheme()) Color(0x8C1E293B) else Color(0xFF1E293B))
+            .glassBorder(RoundedCornerShape(16.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -461,8 +594,26 @@ private fun ZoomedFaceGrid(
                 for (col in 0..2) {
                     val idx = row * 3 + col
                     val stickerColor = stickers[idx]
-                    val bg = stickerColor?.let { Color(it.argb) } ?: Color(0xFF334155)
+                    val bg by animateColorAsState(
+                        targetValue = stickerColor?.let { Color(it.argb) } ?: Color(0xFF334155),
+                        animationSpec = tween(260),
+                        label = "zoomedSticker$idx"
+                    )
                     val isUncertain = idx in lowConfidenceIndices
+                    val strokeWidth by animateDpAsState(
+                        targetValue = if (isUncertain) 3.dp else 1.dp,
+                        animationSpec = tween(200),
+                        label = "zoomedBorderWidth$idx"
+                    )
+                    val strokeColor by animateColorAsState(
+                        targetValue = if (isUncertain) {
+                            Color(0xFFF59E0B)
+                        } else {
+                            Color.Black.copy(alpha = 0.25f)
+                        },
+                        animationSpec = tween(240),
+                        label = "zoomedBorder$idx"
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -470,8 +621,8 @@ private fun ZoomedFaceGrid(
                             .clip(RoundedCornerShape(10.dp))
                             .background(bg)
                             .border(
-                                width = if (isUncertain) 3.dp else 1.dp,
-                                color = if (isUncertain) Color(0xFFF59E0B) else Color.Black.copy(alpha = 0.25f),
+                                width = strokeWidth,
+                                color = strokeColor,
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .clickable { onTapSticker(idx) },
@@ -479,7 +630,7 @@ private fun ZoomedFaceGrid(
                     ) {
                         if (idx == RubikCubeState.CENTER_INDEX) {
                             Text(
-                                text = "Tâm ${face.symbol}",
+                                text = strings.centerStickerLabel(face.symbol.toString()),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.Black.copy(alpha = 0.75f),
                                 fontWeight = FontWeight.Bold,
@@ -505,6 +656,7 @@ private fun ColorPaletteBar(
     colorCounts: Map<CubeColor, Int>,
     onSelectColor: (CubeColor) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -513,18 +665,52 @@ private fun ColorPaletteBar(
             val count = colorCounts.getValue(color)
             val isSelected = color == activeColor
             val isCountExact = count == RubikCubeState.STICKERS_PER_COLOR
+            val shape = RoundedCornerShape(12.dp)
+            val background by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                animationSpec = tween(240),
+                label = "paletteBackground"
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(240),
+                label = "paletteBorder"
+            )
+            val countColor by animateColorAsState(
+                targetValue = when {
+                    isCountExact -> Color(0xFF16A34A)
+                    count > RubikCubeState.STICKERS_PER_COLOR -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = tween(260),
+                label = "paletteCount"
+            )
+            val scale by animateFloatAsState(
+                targetValue = if (isSelected) 1.06f else 1f,
+                animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMediumLow),
+                label = "paletteScale"
+            )
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(shape)
+                    .background(background)
                     .border(
                         width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                        shape = RoundedCornerShape(12.dp)
+                        color = borderColor,
+                        shape = shape
                     )
                     .clickable { onSelectColor(color) }
                     .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -539,19 +725,15 @@ private fun ColorPaletteBar(
                         .border(1.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
                 )
                 Text(
-                    text = color.displayNameVi,
+                    text = strings.colorName(color),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1
                 )
                 Text(
-                    text = "$count/9",
+                    text = strings.colorCountLabel(count),
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = when {
-                        isCountExact -> Color(0xFF16A34A)
-                        count > 9 -> MaterialTheme.colorScheme.error
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    color = countColor
                 )
             }
         }

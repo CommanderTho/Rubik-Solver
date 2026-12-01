@@ -7,9 +7,28 @@ enum class ValidationIssueType {
     UNSOLVABLE_CUBE_PARITY
 }
 
+/**
+ * Physical solvability problems reported by a [SolvabilityVerifier].
+ * Kept language-neutral so the UI can render it in any language.
+ */
+enum class SolvabilityIssue {
+    INVALID_LENGTH,
+    COLOR_COUNT_MISMATCH,
+    INVALID_EDGES,
+    EDGE_FLIP_PARITY,
+    INVALID_CORNERS,
+    CORNER_TWIST_PARITY,
+    PERMUTATION_PARITY,
+    UNKNOWN
+}
+
 data class ValidationIssue(
     val type: ValidationIssueType,
-    val messageVi: String
+    val messageVi: String,
+    val missingCount: Int = 0,
+    val duplicateColors: List<CubeColor> = emptyList(),
+    val wrongColorCounts: Map<CubeColor, Int> = emptyMap(),
+    val solvabilityIssue: SolvabilityIssue? = null
 )
 
 data class ValidationResult(
@@ -28,9 +47,9 @@ data class ValidationResult(
  */
 fun interface SolvabilityVerifier {
     /**
-     * Returns null if solvable, or a Vietnamese error description if physically impossible.
+     * Returns null if solvable, or the detected physical problem otherwise.
      */
-    fun verify(faceletString: String): String?
+    fun verify(faceletString: String): SolvabilityIssue?
 }
 
 /**
@@ -55,7 +74,8 @@ object CubeValidator {
             val missing = RubikCubeState.TOTAL_STICKERS - filledCount
             issues += ValidationIssue(
                 type = ValidationIssueType.INCOMPLETE_STICKERS,
-                messageVi = "Còn thiếu $missing ô màu ($filledCount/54 ô đã điền)."
+                messageVi = "Còn thiếu $missing ô màu ($filledCount/54 ô đã điền).",
+                missingCount = missing
             )
         }
 
@@ -67,10 +87,12 @@ object CubeValidator {
             .groupBy { it.second }
             .filter { it.value.size > 1 }
         if (duplicateCenters.isNotEmpty()) {
-            val names = duplicateCenters.keys.joinToString(", ") { it.displayNameVi }
+            val duplicateColorList = duplicateCenters.keys.toList()
+            val names = duplicateColorList.joinToString(", ") { it.displayNameVi }
             issues += ValidationIssue(
                 type = ValidationIssueType.DUPLICATE_CENTER_COLORS,
-                messageVi = "Màu tâm (ô giữa) bị trùng: $names. Mỗi mặt phải có 1 màu tâm riêng."
+                messageVi = "Màu tâm (ô giữa) bị trùng: $names. Mỗi mặt phải có 1 màu tâm riêng.",
+                duplicateColors = duplicateColorList
             )
         }
 
@@ -84,7 +106,8 @@ object CubeValidator {
             }
             issues += ValidationIssue(
                 type = ValidationIssueType.INVALID_COLOR_COUNT,
-                messageVi = "Mỗi màu cần đúng 9 ô ($detail)."
+                messageVi = "Mỗi màu cần đúng 9 ô ($detail).",
+                wrongColorCounts = wrongCounts.associateWith { colorCounts.getValue(it) }
             )
         }
 
@@ -97,7 +120,8 @@ object CubeValidator {
                 if (parityError != null) {
                     issues += ValidationIssue(
                         type = ValidationIssueType.UNSOLVABLE_CUBE_PARITY,
-                        messageVi = parityError
+                        messageVi = parityError.displayMessageVi(),
+                        solvabilityIssue = parityError
                     )
                 } else {
                     faceletString = candidate
@@ -117,5 +141,18 @@ object CubeValidator {
             issues = issues,
             faceletString = faceletString
         )
+    }
+
+    private fun SolvabilityIssue.displayMessageVi(): String = when (this) {
+        SolvabilityIssue.INVALID_LENGTH -> "Chuỗi trạng thái phải đủ 54 ký tự."
+        SolvabilityIssue.COLOR_COUNT_MISMATCH ->
+            "Số lượng màu trên mỗi mặt không đồng đều (cần đúng 9 ô mỗi màu)."
+        SolvabilityIssue.INVALID_EDGES -> "Thiếu hoặc sai định dạng cạnh (không đủ 12 cạnh hợp lệ)."
+        SolvabilityIssue.EDGE_FLIP_PARITY -> "Lỗi lật cạnh (edge parity): Có cạnh bị lật ngược không thể giải được."
+        SolvabilityIssue.INVALID_CORNERS -> "Thiếu hoặc sai định dạng góc (không đủ 8 góc hợp lệ)."
+        SolvabilityIssue.CORNER_TWIST_PARITY -> "Lỗi xoay góc (corner twist): Có góc bị xoay sai chiều."
+        SolvabilityIssue.PERMUTATION_PARITY ->
+            "Lỗi hoán vị chẵn/lẻ (permutation parity): Hai viên bị đổi chỗ vật lý."
+        SolvabilityIssue.UNKNOWN -> "Trạng thái Rubik không hợp lệ về mặt vật lý."
     }
 }

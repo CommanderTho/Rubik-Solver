@@ -25,7 +25,7 @@ data class EditorUiState(
     val lowConfidenceByFace: Map<CubeFace, Set<Int>> = emptyMap(),
     val validationResult: ValidationResult = CubeValidator.validate(RubikCubeState()),
     val isSolving: Boolean = false,
-    val solveError: String? = null,
+    val solveFailure: SolveResult.Failure? = null,
     val searchTimeSeconds: Int = 3
 ) {
     val canSolve: Boolean get() = validationResult.isValid && !isSolving
@@ -67,11 +67,11 @@ class EditorViewModel(
     }
 
     fun selectFace(face: CubeFace) {
-        _uiState.update { it.copy(selectedFace = face, solveError = null) }
+        _uiState.update { it.copy(selectedFace = face, solveFailure = null) }
     }
 
     fun selectPaletteColor(color: CubeColor) {
-        _uiState.update { it.copy(activePaletteColor = color, solveError = null) }
+        _uiState.update { it.copy(activePaletteColor = color, solveFailure = null) }
     }
 
     fun paintSticker(face: CubeFace, index: Int) {
@@ -86,7 +86,7 @@ class EditorViewModel(
                 cubeState = updatedState,
                 lowConfidenceByFace = updatedLowConf,
                 validationResult = validation,
-                solveError = null
+                solveFailure = null
             )
         }
     }
@@ -114,7 +114,7 @@ class EditorViewModel(
         val snapshot = _uiState.value
         if (!snapshot.canSolve) return
 
-        _uiState.update { it.copy(isSolving = true, solveError = null) }
+        _uiState.update { it.copy(isSolving = true, solveFailure = null) }
         viewModelScope.launch {
             when (val result = solver.solve(snapshot.cubeState, maxSearchTimeMs = snapshot.searchTimeoutMs)) {
                 is SolveResult.Success -> {
@@ -123,7 +123,7 @@ class EditorViewModel(
                 }
                 is SolveResult.Failure -> {
                     _uiState.update {
-                        it.copy(isSolving = false, solveError = result.errorMessageVi)
+                        it.copy(isSolving = false, solveFailure = result)
                     }
                 }
             }

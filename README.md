@@ -30,16 +30,23 @@ An Android application built with **Kotlin** and **Jetpack Compose** that scans 
 - Synchronizes the discrete `CubieCubeState` with smooth 90°/180° slice rotation animations inside SceneView's VSync `onFrame` callback.
 - **Full Player Controller:** `Play/Pause`, `Next Step`, `Previous Step`, `Reset`, interactive **Timeline Slider**, scrollable step chips, and playback speed selector (`0.5x`, `1.0x`, `1.5x`, `2.0x`).
 
+### 5. In-App Settings: Theme Style & Language
+- A **Settings** button sits in the top-right corner of the main scanner screen and opens a settings dialog.
+- **Appearance:** choose between the classic **Material 3** look and **Glassmorphism** (frosted translucent panels floating above a gradient backdrop with colored light glows).
+- **Language:** switch between **Tiếng Việt** and **English** at runtime — every screen, validation message and solver status is translated instantly.
+- Preferences are persisted with `SharedPreferences`, so the chosen style and language survive app restarts.
+
 ---
 
 ## Multi-Module Architecture
 
 ```text
 rubik-antigravity/
-├── app/                # Application entry point (OpenCV init & solver warm-up), Navigation & Material 3 Theme
+├── app/                # Application entry point (OpenCV init & solver warm-up), Navigation, Settings dialog
 ├── core/
-│   ├── model/          # CubeColor, CubeFace, Move, RubikCubeState, CubeValidator, FaceletMapper, CubieCubeEngine (26 cubies)
+│   ├── model/          # CubeColor, CubeFace, Move, RubikCubeState, CubeValidator, FaceletMapper, CubieCubeState (26 cubies)
 │   ├── cv/             # OpenCvInitializer, RubikFaceDetector, HsvColorClassifier (glare & low-light handling)
+│   ├── design/         # AppSettings (language + theme style), SettingsRepository, AppStrings (vi/en), AppTheme & glass tokens
 │   └── solver/         # RubikSolver, KociembaRubikSolver (min2phase integration & parity verification)
 └── feature/
     ├── scanner/        # CameraX preview/capture/analysis + 3x3 overlay + ScannerViewModel

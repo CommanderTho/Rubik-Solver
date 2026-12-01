@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rubik.solver.core.cv.FaceScanResult
 import com.rubik.solver.core.cv.RubikFaceDetector
+import com.rubik.solver.core.design.StringsVi
 import com.rubik.solver.core.model.CubeColor
 import com.rubik.solver.core.model.CubeFace
 import com.rubik.solver.core.model.RubikCubeState
@@ -27,13 +28,16 @@ data class ScannerUiState(
     val isTorchEnabled: Boolean = false,
     val isCapturing: Boolean = false,
     val manualFaceLock: Boolean = false,
-    val rotationInstructionVi: String = "Chụp một mặt bất kỳ — App sẽ tự nhận diện và hướng dẫn tiếp",
+    val instruction: ScannerInstruction = ScannerInstruction.Initial,
     val justCapturedFace: CubeFace? = null,
     val guideRotationDirection: GuideRotationDirection = GuideRotationDirection.NONE,
-    val errorMessage: String? = null
+    val captureErrorDetail: String? = null
 ) {
     val scannedCount: Int get() = capturedFaces.size
     val allFacesScanned: Boolean get() = scannedCount == CubeFace.entries.size
+
+    /** Vietnamese rendering kept for previews/tests; the UI uses [instruction] + the active language. */
+    val rotationInstructionVi: String get() = instruction.toDisplayText(StringsVi)
 
     fun toRubikCubeState(): RubikCubeState {
         val map = CubeFace.entries.associateWith { face ->
@@ -64,8 +68,8 @@ class ScannerViewModel(
                 currentFace = face,
                 manualFaceLock = true,
                 guideRotationDirection = direction,
-                rotationInstructionVi = "Đang chọn thủ công: ${face.displayNameVi} — Nhấn nút chụp để xác nhận",
-                errorMessage = null
+                instruction = ScannerInstruction.ManualSelection(face),
+                captureErrorDetail = null
             )
         }
     }
@@ -117,7 +121,7 @@ class ScannerViewModel(
         viewHeight: Int = 0
     ) {
         if (_uiState.value.isCapturing) return
-        _uiState.update { it.copy(isCapturing = true, errorMessage = null) }
+        _uiState.update { it.copy(isCapturing = true, captureErrorDetail = null) }
 
         viewModelScope.launch {
             try {
@@ -135,7 +139,7 @@ class ScannerViewModel(
                 _uiState.update {
                     it.copy(
                         isCapturing = false,
-                        errorMessage = "Không thể nhận diện ảnh: ${t.message ?: "Lỗi xử lý"}"
+                        captureErrorDetail = t.message ?: "processing error"
                     )
                 }
             }
@@ -164,9 +168,9 @@ class ScannerViewModel(
             }
 
             val nextInstruction = if (nextUnscanned == null) {
-                "Đã quét đủ 6/6 mặt! Chạm \"Sửa (6/6)\" để kiểm tra & giải."
+                ScannerInstruction.AllFacesScanned
             } else {
-                FaceAdjacencyGuide.rotationPrompt(from = targetFace, to = nextUnscanned)
+                ScannerInstruction.Rotation(from = targetFace, to = nextUnscanned)
             }
 
             state.copy(
@@ -176,11 +180,11 @@ class ScannerViewModel(
                 manualFaceLock = false,
                 justCapturedFace = targetFace,
                 guideRotationDirection = nextDirection,
-                rotationInstructionVi = nextInstruction,
+                instruction = nextInstruction,
                 isLowLight = result.isLowLight,
                 hasGlareRisk = result.hasGlareRisk,
                 isCapturing = false,
-                errorMessage = null
+                captureErrorDetail = null
             )
         }
     }
@@ -195,7 +199,7 @@ class ScannerViewModel(
                 currentFace = face,
                 manualFaceLock = true,
                 guideRotationDirection = GuideRotationDirection.NONE,
-                rotationInstructionVi = "Chụp lại ${face.displayNameVi} — Nhấn nút chụp"
+                instruction = ScannerInstruction.Retake(face)
             )
         }
     }
@@ -213,14 +217,14 @@ class ScannerViewModel(
                 hasGlareRisk = state.hasGlareRisk,
                 isTorchEnabled = state.isTorchEnabled,
                 manualFaceLock = false,
-                rotationInstructionVi = "Chụp một mặt bất kỳ — App sẽ tự nhận diện và hướng dẫn tiếp",
+                instruction = ScannerInstruction.Initial,
                 guideRotationDirection = GuideRotationDirection.NONE
             )
         }
     }
 
     fun dismissError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(captureErrorDetail = null) }
     }
 
     private fun resolveTargetFaceForCapture(state: ScannerUiState, result: FaceScanResult): CubeFace {

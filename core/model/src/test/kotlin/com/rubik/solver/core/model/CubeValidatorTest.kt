@@ -71,7 +71,7 @@ class CubeValidatorTest {
     fun `solvability verifier error is surfaced as parity issue`() {
         val state = RubikCubeState.solved()
         val result = CubeValidator.validate(state) { _ ->
-            "Góc bị xoay sai chiều (corner twist)."
+            SolvabilityIssue.CORNER_TWIST_PARITY
         }
 
         assertFalse(result.isValid)
